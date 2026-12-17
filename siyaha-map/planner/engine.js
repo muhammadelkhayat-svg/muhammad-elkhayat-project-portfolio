@@ -8,8 +8,11 @@ const SEAS={w:[1,1,1,1,.55,.75,1,1,1,1],sp:[1,1,1,1,.9,1,1,1,1,1],su:[.8,1,.85,1
 const Q={};
 Q.score=`CREATE TABLE scored AS
 SELECT a.*, h.city AS home, h.heat,
-  ROUND(100 * (0.6*CASE WHEN t.n_int=0 THEN 0.6 WHEN i.type IS NOT NULL THEN 1 ELSE 0.25 END
-             + 0.2*n.w + 0.1*g.w + 0.1*p.w) * a.appeal/10.0 * s.f, 1) AS score,
+  ROUND(100 * (0.7*CASE WHEN t.n_int=0 THEN 0.6 WHEN i.type IS NOT NULL THEN 1 ELSE 0.25 END
+             + 0.1*n.w + 0.1*g.w + 0.1*p.w) * a.appeal/10.0
+     * CASE WHEN cm.sea IS NULL OR a.type NOT IN ('بحر وشاطئ','غوص') THEN s.f
+            WHEN a.type='غوص' THEN MIN(1,MAX(0.7,0.7+(cm.sea-20)*0.05))
+            ELSE MIN(1,MAX(0.45,(cm.sea-19)/7.0)) END, 1) AS score,
   i.type IS NOT NULL AS wanted,
   CASE
     WHEN a.id IN (SELECT id FROM banned)              THEN 'حذفتَه من البرنامج'
@@ -24,10 +27,12 @@ JOIN nat_pref n   ON n.nat=t.nat     AND n.type=a.type
 JOIN age_pref g   ON g.age=t.age     AND g.type=a.type
 JOIN party_pref p ON p.party=t.party AND p.type=a.type
 JOIN season_fit s ON s.season=t.season AND s.type=a.type
-LEFT JOIN interest i ON i.type=a.type`;
+LEFT JOIN interest i ON i.type=a.type
+LEFT JOIN climate cm ON cm.city=h.city AND cm.month=t.month`;
 Q.home=`CREATE TABLE home AS
-SELECT act, city, (SELECT CASE t.season WHEN 'w' THEN c.hw WHEN 'sp' THEN c.hsp WHEN 'su' THEN c.hsu ELSE c.hau END
-                   FROM city c, tourist t WHERE c.id=x.city) AS heat
+SELECT act, city, COALESCE((SELECT CASE WHEN m.high>=34 THEN 2 WHEN m.high>=29 THEN 1 ELSE 0 END FROM climate m, tourist t WHERE m.city=x.city AND m.month=t.month),
+                   (SELECT CASE t.season WHEN 'w' THEN c.hw WHEN 'sp' THEN c.hsp WHEN 'su' THEN c.hsu ELSE c.hau END
+                   FROM city c, tourist t WHERE c.id=x.city)) AS heat
 FROM (SELECT act, city, ROW_NUMBER() OVER (PARTITION BY act ORDER BY hr) AS rn FROM city_act) x WHERE rn=1`;
 Q.reach=`SELECT s.id, s.name, ca.hr,
   CASE WHEN ca.hr <= 1.2 THEN 'قريب: رحلة ويعود'
@@ -56,8 +61,9 @@ Q.next=`SELECT * FROM (
     AND b.hr<=:maxhr AND s.cost<=:pot )
 WHERE arr+dur <= close+0.01 AND arr-:t-go <= 2.5
   AND (pin=1 OR go+dur+back <= :room+0.01)
+  AND (pin=1 OR go+back <= 0.6 OR go+back <= :roadleft+0.01)
   AND (:eve=0 OR :evefree=1 OR wanted=1 OR pin=1)
-  AND (arr+dur+back <= :dayend OR (:eve=1 AND close>=20 AND back<=0.8 AND arr+dur+back<=23.7)
+  AND (arr+dur+back <= :dayend OR (:eve=1 AND close>=20 AND back<=0.8 AND arr+dur+back<=:ret)
        OR (back>1.2 AND :lastday=0 AND arr+dur+back <= :dayend+2))
   AND (:eve=0 OR (arr>=18 AND back<=0.8))
   AND (outdoor=0 OR sea=1 OR heat=0 OR (heat=1 AND (arr<13 OR arr>=15)) OR (heat=2 AND (arr<10.6 OR arr>=16)))
@@ -87,6 +93,7 @@ WHERE s.id NOT IN (SELECT act FROM plan)
 ORDER BY c.name, can DESC, s.score DESC`;
 Q.value=`SELECT gov, ROUND(SUM(usd*share),0) AS local_usd, ROUND(SUM(usd),0) AS spent
 FROM money GROUP BY gov ORDER BY local_usd DESC`;
+function natFrom(D){if(!D.natpref)return NAT;const o={};for(const k in NAT)o[k]=[...(D.natpref[k]||Array(10).fill(null)).map(v=>v==null?0.5:v/100),NAT[k][10]];return o}
 function Engine(SQL,D){
   const db=new SQL.Database(); this.db=db; this.D=D; this.Q=Q; this.stm={};
   db.create_function('SQRT',Math.sqrt); db.create_function('POW',Math.pow);
@@ -97,7 +104,8 @@ function Engine(SQL,D){
   ins('city_act','city,act,km,hr REAL',D.ca); ins('city_city','a,b,mode,km,hr REAL,cost',D.cc);
   ins('leg','a,b,hr REAL',[...D.aa,...D.ca.map(r=>[r[0],r[1],r[3]])]);
   const pref=o=>Object.entries(o).flatMap(([k,v])=>TYPES.map((t,i)=>[k,t,v[i]]));
-  ins('nat_pref','nat,type,w REAL',pref(NAT)); ins('nat_spend','nat,usd',Object.entries(NAT).map(([k,v])=>[k,v[10]]));
+  const NW=natFrom(D);ins('nat_pref','nat,type,w REAL',pref(NW)); ins('nat_spend','nat,usd',Object.entries(NW).map(([k,v])=>[k,v[10]]));
+  ins('climate','city,month INT,high REAL,sea REAL',D.climate&&D.climate.length?D.climate:[['_',0,0,null]]);
   ins('age_pref','age,type,w REAL',pref(AGE)); ins('age_rule','age,maxeff,dayend',Object.entries(AGE).map(([k,v])=>[k,v[10],v[11]]));
   ins('party_pref','party,type,w REAL',pref(PARTY)); ins('season_fit','season,type,f REAL',pref(SEAS));
   db.run(`CREATE INDEX l1 ON leg(a,b);CREATE INDEX c1 ON city_act(city,act);
@@ -126,15 +134,15 @@ Engine.prototype={
     t+=.5;first=0;if(t>12&&t<15)t+=.7;
    }
    if(i===0&&city!==prev)t=Math.max(t,14);
-   let seaToday=0,cnt=0,lunch=t>=13,road=0,note='',load=move?move.hr+(move.via?this.D.acts.find(a=>a[0]===move.via)[6]:0):0;const base={hotel:city,lam,maxhr:Math.min(T.move==='no'?4.2:2.7,T.young?1.5:T.maxroad/2),lastday:last?1:0,early:(i===0&&T.arr==='airport')?0:1};
+   let roadT=0,seaToday=0,cnt=0,lunch=t>=13,road=0,note='',load=move?move.hr+(move.via?this.D.acts.find(a=>a[0]===move.via)[6]:0):0;const base={hotel:city,lam,maxhr:Math.min(T.move==='no'?4.2:2.7,T.dayroad/2),lastday:last?1:0,early:(i===0&&T.arr==='airport')?0:1};
    while(cnt<(move&&T.nap?1:T.maxact)){
-    const r=this.one('next',{...base,here,t,first,eve:0,dayend:end,room:T.E-load,evefree:1,rep:seaToday?0:1,pot:T.budget*N-cost});if(!r)break;load+=r.go+r.dur;if(r.type==='بحر وشاطئ'||r.type==='غوص')seaToday=1;
+    const r=this.one('next',{...base,here,t,first,eve:0,dayend:end,ret:T.ret,roadleft:T.dayroad-roadT,room:T.E-load,evefree:1,rep:seaToday?0:1,pot:T.budget*N-cost});if(!r)break;load+=r.go+r.dur;roadT+=r.go;if(r.type==='بحر وشاطئ'||r.type==='غوص')seaToday=1;
     put(r,day,r.arr,r.go,note);note='';sat-=5*r.go;t=r.arr+r.dur;here=r.id;first=0;cnt++;road=r.back;
-    if(!lunch&&t>=12.2){t+=1;lunch=true;if(T.nap&&r.back<=0.8){t=Math.max(t+r.back+1.5,15.5);here=city;road=0;note='بعد راحة الظهيرة في الفندق'}}
+    if(!lunch&&t>=12.2){t+=1;lunch=true;if(T.nap&&r.back<=0.8){t=Math.max(t+r.back+T.rest/60,15.5);here=city;road=0;note='بعد راحة الظهيرة في الفندق'}}
    }
    t+=road;sat-=5*road;
    if(!last&&t<20.5&&(T.age!=='65+'||i%2===0)){
-    const r=this.one('next',{...base,here:city,t:Math.max(t+.7,18.5),first:0,eve:1,dayend:0,room:T.E+2-load,evefree:T.pace==='busy'||!T.interests.length||cnt<=1?1:0,rep:0,pot:T.budget*N-cost});
+    const r=this.one('next',{...base,here:city,t:Math.max(t+.7,18.5),first:0,eve:1,dayend:0,room:T.E+2-load,ret:T.ret,roadleft:T.dayroad-roadT,evefree:T.pace==='busy'||!T.interests.length||cnt<=1?1:0,rep:0,pot:T.budget*N-cost});
     if(r)put(r,day,r.arr,r.go,'مساءً');
    }
    days.push({day,city,move});prev=city;
@@ -146,22 +154,26 @@ Engine.prototype={
  road(a,b,T){const r=this.all(`SELECT * FROM city_city,tourist t WHERE a=:a AND b=:b AND (mode='بري' OR t.fly=1) ORDER BY hr LIMIT 1`,{a,b});return r[0]||{mode:'بري',hr:9,cost:50}},
  setup(I){
   const db=this.db;this.stm={};
+  if(!I.month)I.month={w:1,sp:4,su:7,au:10}[I.season]||1;I.season=seasonOf(I.month);
   db.run('DROP TABLE IF EXISTS tourist');
-  db.run('CREATE TABLE tourist AS SELECT ? AS nat,? AS age,? AS party,? AS kid,? AS season,? AS budget,? AS days,? AS move,? AS n_int,(SELECT maxeff FROM age_rule WHERE age=?) AS maxeff,(SELECT dayend FROM age_rule WHERE age=?) AS dayend,0 AS act_day,? AS fly',[I.nat,I.age,I.party,I.kid,I.season,I.budget,I.days,I.move,I.interests.length,I.age,I.age,I.fly?1:0]);
+  db.run('CREATE TABLE tourist AS SELECT ? AS nat,? AS age,? AS party,? AS kid,? AS season,? AS month,? AS budget,? AS days,? AS move,? AS n_int,(SELECT maxeff FROM age_rule WHERE age=?) AS maxeff,(SELECT dayend FROM age_rule WHERE age=?) AS dayend,0 AS act_day,? AS fly',[I.nat,I.age,I.party,I.kid,I.season,I.month,I.budget,I.days,I.move,I.interests.length,I.age,I.age,I.fly?1:0]);
   const level=I.budget<65?'eco':I.budget<170?'mid':'lux';
   db.run(`UPDATE tourist SET act_day=MAX(10,budget-${{eco:28,mid:68,lux:150}[level]})`);
   for(const[t,v]of[['interest',I.interests],['pinned',I.pinned],['banned',I.banned]]){db.run('DELETE FROM '+t);v.forEach(x=>db.run(`INSERT INTO ${t} VALUES(?)`,[x]))}
   db.run('DROP TABLE IF EXISTS home;DROP TABLE IF EXISTS scored');db.run(Q.home);db.run(Q.score);
   db.run('CREATE INDEX s1 ON scored(id)');
   if(this.use)this.use.free();this.use=db.prepare('INSERT INTO used VALUES(?,?)');
-  this.C={};this.all(`SELECT c.*,CASE t.season WHEN 'w' THEN hw WHEN 'sp' THEN hsp WHEN 'su' THEN hsu ELSE hau END heat FROM city c,tourist t`).forEach(c=>this.C[c.id]=c);
+  this.C={};this.all(`SELECT c.*,COALESCE((SELECT CASE WHEN m.high>=34 THEN 2 WHEN m.high>=29 THEN 1 ELSE 0 END FROM climate m WHERE m.city=c.id AND m.month=t.month),CASE t.season WHEN 'w' THEN hw WHEN 'sp' THEN hsp WHEN 'su' THEN hsu ELSE hau END) heat,(SELECT high FROM climate m WHERE m.city=c.id AND m.month=t.month) high,(SELECT sea FROM climate m WHERE m.city=c.id AND m.month=t.month) seatemp FROM city c,tourist t`).forEach(c=>this.C[c.id]=c);
   const young=I.party==='عائلة بأطفال'&&I.kid<6,kids=I.party==='عائلة بأطفال';
   const maxroad=young?4:kids||I.age==='65+'?5:9.5;
   if(I.interests.includes('بحر وشاطئ')){const b=this.all(`SELECT s.id FROM scored s JOIN city_act ca ON ca.act=s.id AND ca.city=:base
      WHERE s.status='ok' AND s.type='بحر وشاطئ' AND s.dur<=5 AND ca.hr<=0.5 ORDER BY ca.hr LIMIT 1`,{base:I.base});
    if(b.length&&!I.pinned.includes(b[0].id)){db.run('INSERT INTO pinned VALUES(?)',[b[0].id]);this.beach=b[0].id}else this.beach=null}else this.beach=null;
+  const RU=this.D.rules,pk=kids?(I.kid<6?'kid<6':I.kid<=12?'kid6-12':'teens'):{'زوجان':'couple','أصدقاء':'friends','فرد':'solo'}[I.party]||'couple';
+  const pr=RU?RU.pace[I.pace||'mid']:{road:9,acts:4,end:23.7,rest:0},py=RU?RU.party[pk]:{road:9,acts:4,end:23.7,rest:0};
+  const dayroad=Math.min(pr.road,py.road),ret=Math.min(pr.end,py.end),rest=Math.max(pr.rest,py.rest,I.age==='65+'?90:0);
   const pace=I.pace||'mid',E=Math.max(4.5,{calm:6,mid:8,busy:10}[pace]-(kids?1:0)-(I.age==='65+'?1.5:I.age==='51-65'?0.5:0));
-  return{...I,pace,E,level,maxroad,young,nap:kids&&I.kid<8,maxact:Math.min({calm:2,mid:4,busy:5}[pace],I.age==='65+'||I.party==='عائلة بأطفال'?3:4),dayend:this.all('SELECT dayend d FROM tourist')[0].d+(I.party==='عائلة بأطفال'?-1:0)};
+  return{...I,pace,E,level,maxroad,young,dayroad,ret,rest,pk,nap:rest>=90,maxact:Math.min(pr.acts,py.acts),dayend:this.all('SELECT dayend d FROM tourist')[0].d+(I.party==='عائلة بأطفال'?-1:0)};
  },
  run(I){
   const T=this.setup(I),N=I.days,B=I.base,back=I.depart==='same',seqs=new Map(),add=s=>{if(s.length===N)seqs.set(s.join(),s)};
@@ -224,5 +236,6 @@ Engine.prototype={
    const x=this.sim(q,o.lam,{...T,days:q.length});return{id:r.id,name:r.name,from:h,hr:r.hr,mode:r.mode,add:q.length-s.length,local:Math.round(x.local-o.local),there:Math.round(x.g[this.C[r.id].gov]||0)-Math.round(o.g[this.C[r.id].gov]||0),acts:x.rows.filter(a=>!o.rows.some(b=>b.act===a.act)).map(a=>a.act),perday:Math.round(x.cost/q.length)}});
  }
 };
-root.TourEngine=Engine;root.TourMeta={TYPES,NAT,AGE,PARTY};
+function seasonOf(m){return m===12||m<=2?'w':m<=5?'sp':m<=9?'su':'au'}
+root.TourEngine=Engine;root.seasonOf=seasonOf;root.TourMeta={TYPES,NAT,AGE,PARTY};
 })(typeof window!=='undefined'?window:globalThis);
