@@ -16,7 +16,7 @@ SELECT a.*, h.city AS home, h.heat,
     WHEN t.party='عائلة بأطفال' AND a.minage > t.kid  THEN 'لا يناسب عمر الأطفال'
     WHEN a.effort > t.maxeff                          THEN 'يحتاج جهدًا بدنيًا أعلى'
     WHEN a.nowinter=1 AND t.season='w'                THEN 'غير مناسب في الشتاء'
-    WHEN a.cost > t.act_day*2                         THEN 'أعلى من ميزانية الأنشطة'
+    WHEN a.cost > t.act_day*t.days                    THEN 'أعلى من ميزانية الأنشطة'
     ELSE 'ok' END AS status
 FROM act a CROSS JOIN tourist t
 JOIN home h     ON h.act=a.id
@@ -185,8 +185,31 @@ Engine.prototype={
   const tb=all.slice().sort((a,b)=>b.sat_pct-a.sat_pct)[0],pb=all[0];
   this.commit(o);this.db.run('COMMIT');
   const ext=I.days<=12?this.extend(o,T,back):[];this.commit(o);
-  return{T,o,pick,opts,all,tb,pb,nopt:opts.length,nok:rank.length,over,ext,rest:this.all(Q.rest),value:this.all(Q.value),reach:this.all(Q.reach,{base:B}),targets,
+  const conflict=this.diagnose(o,I,T);
+  return{conflict,T,o,pick,opts,all,tb,pb,nopt:opts.length,nok:rank.length,over,ext,rest:this.all(Q.rest),value:this.all(Q.value),reach:this.all(Q.reach,{base:B}),targets,
    counts:this.all(`SELECT status,COUNT(*) n FROM scored GROUP BY status ORDER BY n DESC`)};
+ },
+ diagnose(o,I,T){
+  const top=I.interests[0];if(!top)return null;const hrs={};let tot=0;
+  o.rows.forEach(r=>{const a=this.all('SELECT type,dur FROM act WHERE id=:id',{id:r.act})[0];hrs[a.type]=(hrs[a.type]||0)+a.dur;tot+=a.dur});
+  const share=tot?(hrs[top]||0)/tot:0;if(share>=0.25)return null;
+  const cand=this.all(`SELECT s.id,s.name,s.status,s.home,c.name AS city,COALESCE((SELECT MIN(hr) FROM city_city WHERE a=:base AND b=s.home AND mode='بري'),0) AS road,
+     (SELECT MIN(hr) FROM city_city WHERE a=:base AND b=s.home AND mode<>'بري') AS air
+   FROM scored s JOIN city c ON c.id=s.home WHERE s.type=:top ORDER BY s.status='ok' DESC, s.score DESC`,{base:I.base,top});
+  const ok=cand.filter(c=>c.status==='ok'),pct=Math.round(share*100);
+  if(!cand.length)return{top,pct,why:`لا توجد في بياناتنا أنشطة من نوع «${top}».`};
+  if(!ok.length){const st={};cand.forEach(c=>st[c.status]=(st[c.status]||0)+1);const k=Object.entries(st).sort((a,b)=>b[1]-a[1])[0][0];
+   return{top,pct,why:`كل أنشطة «${top}» مستبعدة، وأكثر الأسباب: ${k}.`}}
+  const near=ok.filter(c=>c.home===I.base||c.road<=1.2),far=ok.filter(c=>c.home!==I.base&&c.road>1.2).sort((a,b)=>a.road-b.road)[0];
+  const n=k=>k>=3&&k<=10?k+' أنشطة':k===1?'نشاط واحد':k===2?'نشاطان':k+' نشاطًا';
+  const g={};ok.filter(c=>c.home!==I.base).forEach(c=>(g[c.home]=g[c.home]||{...c,k:0}).k++);const hub=Object.values(g).sort((a,b)=>b.k-a.k)[0];
+  const air=x=>x.air&&!I.fly?' الطيران الداخلي يقرّبها.':'';
+  if(!near.length&&far){const x=far;let fix;
+   if(x.road>T.maxroad)fix=`أقربها في ${x.city} على بعد ${x.road.toFixed(1)} ساعة بالطريق.${air(x)}`;
+   else if(I.move==='no')fix=`أقربها في ${x.city} على بعد ${x.road.toFixed(1)} ساعة. ليلة واحدة هناك تحل المشكلة، لكنه لا يقبل تغيير الفندق.`;
+   else fix=`أقربها في ${x.city} على بعد ${x.road.toFixed(1)} ساعة ويحتاج مبيتًا هناك، والبرنامج المختار فضّل غيره ضمن حد الرضا.`;
+   return{top,pct,why:`اهتمامه الأول «${top}» لم يأخذ إلا ${pct}% من وقت الأنشطة، ولا يوجد منه شيء قريب من مدينته في بياناتنا. ${fix}`}}
+  return{top,pct,why:`اهتمامه الأول «${top}» لم يأخذ إلا ${pct}% من وقت الأنشطة، رغم وجود ${n(near.length)} مناسبة قريبة.${hub&&hub.k>near.length?` وأكبر تجمع لها في ${hub.city} (${n(hub.k)}) على بعد ${hub.road.toFixed(1)} ساعة بالطريق، ولم يدخل البرنامج.${air(hub)}`:' السبب غالبًا الوقت أو تنويع الأنواع.'}`};
  },
  commit(o){const d=this.db;d.run('DELETE FROM plan;DELETE FROM plan_day;DELETE FROM money');o.rows.forEach((r,i)=>d.run('INSERT INTO plan VALUES(?,?,?,?,?,?,?)',[r.day,i,r.act,r.start,r.fin,r.go,r.note]));o.days.forEach(x=>d.run('INSERT INTO plan_day VALUES(?,?)',[x.day,x.city]));o.money.forEach(m=>d.run('INSERT INTO money VALUES(?,?,?)',m))},
  extend(o,T,back){
