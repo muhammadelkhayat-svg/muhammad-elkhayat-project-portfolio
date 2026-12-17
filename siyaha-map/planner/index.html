@@ -4,7 +4,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Alexandria:wght@500;600&family=IBM+Plex+Sans+Arabic:wght@400;600&display=swap">
 <link rel="stylesheet" href="leaflet.css">
 <style>
-:root{color-scheme:light dark;--edge:light-dark(#6f8b93,#8fb0b9);--bg:light-dark(#fff,#0d1f25);--ink:light-dark(#12292f,#eaf3f3);--mut:light-dark(#4f666c,#a3b9bd);--line:light-dark(#d5dfe0,#2b454d);--soft:light-dark(#eef5f5,#152d35);--sea:light-dark(#d3e6ee,#0f2c38);--land:light-dark(#fbfcfa,#2c444d);--land2:light-dark(#e3e9ea,#1b2f37);--nile:light-dark(#1c7f95,#59b9cd);--road:light-dark(#a9bbc0,#5d7a84);--deep:light-dark(#0c5a68,#7fd0dc);--hot:light-dark(#d62f1f,#ff7361);--on:light-dark(#fff,#0d1f25)}
+:root{color-scheme:light dark;--edge:light-dark(#6f8b93,#8fb0b9);--bg:light-dark(#fff,#0d1f25);--ink:light-dark(#12292f,#eaf3f3);--mut:light-dark(#4f666c,#a3b9bd);--line:light-dark(#d5dfe0,#2b454d);--soft:light-dark(#eef5f5,#152d35);--sea:light-dark(#d3e6ee,#0f2c38);--land:light-dark(#fbfcfa,#2c444d);--land2:light-dark(#e3e9ea,#1b2f37);--nile:light-dark(#1c7f95,#59b9cd);--road:light-dark(#a9bbc0,#5d7a84);--deep:light-dark(#0c5a68,#7fd0dc);--hot:light-dark(#d62f1f,#ff7361);--on:light-dark(#fff,#0d1f25);--green:light-dark(#dcead4,#1f3b2e);--sand:light-dark(#f2e8cf,#3a3828);--reef:light-dark(#b9dbe2,#1a4250);--urban:light-dark(#eceeea,#2a414a);--street:light-dark(#d9e1e2,#3a5560)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.65 'IBM Plex Sans Arabic',Tahoma,sans-serif;overflow-x:clip}
 h1,h2,h3{font-family:Alexandria,Tahoma,sans-serif;font-weight:600;line-height:1.3;margin:0}h1{font-size:clamp(25px,4vw,36px)}h2{font-size:22px}h3{font-size:17px}p{margin:0}
@@ -81,9 +81,9 @@ const tree=()=>{const ok=(R.counts.find(c=>c.status==='ok')||{n:0}).n,by=k=>R.re
  $('tree').innerHTML=S.map(([q,a,k])=>`<div class="st"><h3>${E(q)}</h3><p>${E(a)}</p>${k?`<details><summary>عرض SQL</summary><pre>${E(eng.Q[k])}</pre></details>`:''}</div>`).join('')};
 const ll=p=>p.map(([x,y])=>[y,x]);
 const draw=()=>{lay.clearLayers();const o=R.o,hot=cs('--hot'),deep=cs('--deep'),bg=cs('--bg'),pts=[],P=D.paths;
- const line=(p,s)=>L.polyline(p,{color:deep,weight:4,opacity:.95,...s}).addTo(lay),cp=c=>[C[c][4],C[c][3]],ap=a=>[A[a][5],A[a][4]];
+ const line=(p,s)=>L.polyline(p,{pane:'route',color:deep,weight:4,opacity:.95,...s}).addTo(lay),cp=c=>[C[c][4],C[c][3]],ap=a=>[A[a][5],A[a][4]];
  const used=new Set(o.rows.map(r=>r.act)),stay=new Set(o.seq);
- R.rest.forEach(r=>L.circleMarker(ap(r.id),{radius:5,color:deep,weight:2,fillColor:bg,fillOpacity:1}).addTo(lay).bindPopup(`<b>${E(r.name)}</b><br>${E(r.why)}${r.can?`<br><button type="button" data-pin="${r.id}">أضِف للبرنامج</button>`:''}`));
+ R.rest.forEach(r=>L.circleMarker(ap(r.id),{pane:'route',radius:5,color:deep,weight:2,fillColor:bg,fillOpacity:1}).addTo(lay).bindPopup(`<b>${E(r.name)}</b><br>${E(r.why)}${r.can?`<br><button type="button" data-pin="${r.id}">أضِف للبرنامج</button>`:''}`));
  let n=0;const marks=[];
  o.days.forEach(d=>{const rs=o.rows.filter(r=>r.day===d.day),on=!day||d.day===day;let here=d.city,m=d.move;
   if(on&&m){const k=P[m.from+'-'+m.to],k2=P[m.to+'-'+m.from];if(m.mode==='جوي')line([cp(m.from),cp(m.to)],{dashArray:'4 9',color:hot});else if(m.via&&P[m.from+'>'+m.via]&&P[m.to+'>'+m.via]){line(ll(P[m.from+'>'+m.via]),{});line(ll(P[m.to+'>'+m.via]),{})}else line(ll(k||k2||[]),{});pts.push(cp(m.from),cp(m.to))}
@@ -91,8 +91,17 @@ const draw=()=>{lay.clearLayers();const o=R.o,hot=cs('--hot'),deep=cs('--deep'),
    marks.push([r,n]);pts.push(ap(r.act))});if(on)pts.push(cp(d.city))});
  const mg=new Map();marks.forEach(([r,n])=>{if(!mg.has(r.act))mg.set(r.act,[]);mg.get(r.act).push([r,n])});
  mg.forEach((v,id)=>{const t=v.map(x=>x[1]).join('،'),w=Math.max(26,14+t.length*7);L.marker(ap(id),{icon:L.divIcon({className:'',html:`<div class="pin" style="width:${w}px;border-radius:13px">${t}</div>`,iconSize:[w,26]}),title:A[id][1]}).addTo(lay).bindPopup(`<b>${A[id][1]}</b>`+v.map(([r])=>`<br>اليوم ${r.day}، ${H(r.start)} إلى ${H(r.fin)}`).join(''))});
- D.cities.forEach(c=>L.circleMarker([c[4],c[3]],{radius:stay.has(c[0])?8:4,color:bg,weight:2,fillColor:deep,fillOpacity:1}).addTo(lay).bindTooltip(c[1],{permanent:true,direction:c[3]>33?'right':'left',className:'ci',offset:[c[3]>33?8:-8,0]}));
+ D.cities.forEach(c=>L.circleMarker([c[4],c[3]],{pane:'route',radius:stay.has(c[0])?8:4,color:bg,weight:2,fillColor:deep,fillOpacity:1}).addTo(lay).bindTooltip(c[1],{permanent:true,direction:c[3]>33?'right':'left',className:'ci',offset:[c[3]>33?8:-8,0]}));
  map.fitBounds(L.latLngBounds(pts).pad(.18),{maxZoom:13,animate:false})};
+let DT=null,dl,dr;const detail=()=>{if(!DT||!dl)return;dl.clearLayers();const st={stroke:false,fillOpacity:1,renderer:dr,interactive:false},ln={fill:false,renderer:dr,interactive:false,lineCap:'round',lineJoin:'round'};
+ const g=(f,o)=>f&&L.geoJSON(f,o).addTo(dl);
+ Object.values(DT).forEach(R=>{const b=R.bbox;L.rectangle([[b[1],b[0]],[b[3],b[2]]],{...st,fillColor:cs('--land')}).addTo(dl);
+  g(R.urban,{style:{...st,fillColor:cs('--urban')}});g(R.green,{style:{...st,fillColor:cs('--green')}});g(R.beach,{style:{...st,fillColor:cs('--sand')}});
+  g(R.sea,{style:{...st,fillColor:cs('--sea')}});g(R.reef,{style:{...st,fillColor:cs('--reef'),fillOpacity:.7}});g(R.water,{style:{...st,fillColor:cs('--nile'),fillOpacity:.55}});
+  g(R.canal,{style:{...ln,color:cs('--nile'),weight:1,opacity:.6}});g(R.street,{style:{...ln,color:cs('--street'),weight:.8}});
+  g(R.minor,{style:{...ln,color:cs('--road'),weight:1.6}});g(R.major,{style:{...ln,color:cs('--edge'),weight:2.6}});g(R.rail,{style:{...ln,color:cs('--mut'),weight:1.2,dashArray:'6 4'}})});
+ showDetail()};
+const showDetail=()=>{if(!dl)return;const on=map.getZoom()>=9;if(on&&!map.hasLayer(dl))dl.addTo(map);if(!on&&map.hasLayer(dl))map.removeLayer(dl)};
 const base=()=>{const g=(f,s)=>L.geoJSON(f,{interactive:false,style:s}).addTo(bl);bl.clearLayers();const B=D.base;g(B.land,{stroke:false,fillColor:cs('--land2'),fillOpacity:1});g(B.eg,{color:cs('--edge'),weight:1.5,fillColor:cs('--land'),fillOpacity:1});g(B.roads,{color:cs('--road'),weight:1,opacity:.7,fill:false});g(B.nile,{color:cs('--nile'),weight:3,fill:false});g(B.lake,{stroke:false,fillColor:cs('--nile'),fillOpacity:1})};let bl;
 document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const d=b.dataset,tg=(a,v)=>a.includes(v)?a.filter(x=>x!==v):[...a,v];
  if(d.day!=null){day=+d.day;paint();return}
@@ -102,7 +111,7 @@ $('theta').addEventListener('input',e=>$('thv').textContent=e.target.value+'%');
 const EX=[['أعلى الأنشطة درجة',"SELECT name, type, gov, score, status\nFROM scored ORDER BY score DESC LIMIT 12;"],['ما حول الفندق خلال 3 ساعات',"SELECT a.name, a.gov, ca.km, ca.hr\nFROM city_act ca JOIN act a ON a.id = ca.act\nWHERE ca.city = 'hrg' AND ca.hr <= 3.2 ORDER BY ca.hr;"],['ارفع جاذبية دندرة',"UPDATE act SET appeal = 10 WHERE id = 'dend';"],['البرنامج جدولًا',"SELECT p.day, a.name, ROUND(p.start,1) AS start_h, ROUND(p.go,1) AS road_h, a.gov\nFROM plan p JOIN act a ON a.id = p.act ORDER BY p.seq;"]];
 $('exs').innerHTML=EX.map((x,i)=>`<button type="button" data-ex="${i}">${x[0]}</button>`).join('');$('sql').value=EX[0][1];
 const run=()=>{const q=$('sql').value,out=$('out');try{const r=eng.db.exec(q);if(r.length){const t=r[r.length-1];out.innerHTML=`<div class="scroll"><table><thead><tr>${t.columns.map(c=>`<th>${E(c)}</th>`).join('')}</tr></thead><tbody>${t.values.slice(0,100).map(v=>`<tr>${v.map(c=>`<td>${E(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`}else if(/^\s*(select|with)/i.test(q))out.textContent='لا نتائج لهذا الاستعلام.';else{out.textContent=`نُفّذ الأمر، وتأثر ${eng.db.getRowsModified()} من الصفوف. أُعيد بناء البرنامج بالأعلى.`;calc()}}catch(e){out.textContent='خطأ في الاستعلام: '+e.message}};
-new MutationObserver(()=>{if(map){base();draw()}}).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});matchMedia('(prefers-color-scheme:dark)').addEventListener('change',()=>{if(map){base();draw()}});
+new MutationObserver(()=>{if(map){base();detail();draw()}}).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});matchMedia('(prefers-color-scheme:dark)').addEventListener('change',()=>{if(map){base();detail();draw()}});
 (async()=>{try{const[d,S]=await Promise.all([fetch('data.json').then(r=>r.json()),initSqlJs()]);D=d;D.acts.forEach(a=>A[a[0]]=a);D.cities.forEach(c=>C[c[0]]=c);eng=new TourEngine(S,D);
- map=L.map('map',{attributionControl:false,preferCanvas:false,minZoom:5,maxZoom:15,scrollWheelZoom:false}).setView([27,31],6);bl=L.layerGroup().addTo(map);lay=L.layerGroup().addTo(map);base();if(innerWidth>820)$('prof').open=true;form();calc()}catch(e){$('sum').textContent='تعذّر تحميل المحرك: '+e.message}})();
+ map=L.map('map',{attributionControl:false,preferCanvas:false,minZoom:5,maxZoom:15,scrollWheelZoom:false}).setView([27,31],6);map.createPane('route').style.zIndex=450;map.createPane('detail').style.zIndex=420;map.getPane('detail').style.pointerEvents='none';L.control.attribution({prefix:false}).addAttribution('© OpenStreetMap contributors · Overture Maps').addTo(map);bl=L.layerGroup().addTo(map);dr=L.canvas({padding:.3,pane:'detail'});dl=L.layerGroup();lay=L.layerGroup().addTo(map);base();map.on('zoomend',showDetail);fetch('detail.json').then(r=>r.json()).then(j=>{DT=j;detail()}).catch(()=>{});if(innerWidth>820)$('prof').open=true;form();calc()}catch(e){$('sum').textContent='تعذّر تحميل المحرك: '+e.message}})();
 }</script></body></html>
