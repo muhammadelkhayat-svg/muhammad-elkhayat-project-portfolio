@@ -166,11 +166,11 @@ Engine.prototype={
  run(I){
   const T=this.setup(I),N=I.days,B=I.base,back=I.depart==='same',seqs=new Map(),add=s=>{if(s.length===N)seqs.set(s.join(),s)};
   const targets=this.all(Q.target,{base:B,maxroad:T.maxroad}).filter(r=>r.id!==B);this.targets=targets;
-  const must=I.must.filter(x=>x!==B),rep=(c,n)=>Array(n).fill(c),tail=c=>back||!this.C[c].airport?[B]:[];
+  const once=I.move==='once',must=I.must.filter(x=>x!==B).slice(0,once?1:4),rep=(c,n)=>Array(n).fill(c),tail=c=>back||!this.C[c].airport?[B]:[];
   if(I.move==='no'||(!must.length&&N<3))add(rep(B,N));
   else{
    if(!must.length)add(rep(B,N));
-   const sets=must.length?[must]:[...targets.slice(0,5).map(t=>[t.id]),...(N>=6?targets.slice(0,3).flatMap((a,i)=>targets.slice(0,3).filter((b,j)=>i!==j).map(b=>[a.id,b.id])):[])];
+   const sets=must.length?[must]:[...targets.slice(0,5).map(t=>[t.id]),...(N>=6&&!once?targets.slice(0,3).flatMap((a,i)=>targets.slice(0,3).filter((b,j)=>i!==j).map(b=>[a.id,b.id])):[])];
    for(const s of sets){
     let o=[...s];if(must.length>1){o=[];let h=B,left=[...s];while(left.length){left.sort((a,b)=>this.road(h,a).hr-this.road(h,b).hr);h=left.shift();o.push(h)}}
     const tl=tail(o[o.length-1]),free=N-tl.length;
@@ -217,6 +217,7 @@ Engine.prototype={
  },
  commit(o){const d=this.db;d.run('DELETE FROM plan;DELETE FROM plan_day;DELETE FROM money');o.rows.forEach((r,i)=>d.run('INSERT INTO plan VALUES(?,?,?,?,?,?,?)',[r.day,i,r.act,r.start,r.fin,r.go,r.note]));o.days.forEach(x=>d.run('INSERT INTO plan_day VALUES(?,?)',[x.day,x.city]));o.money.forEach(m=>d.run('INSERT INTO money VALUES(?,?,?)',m))},
  extend(o,T,back){
+  if(T.move==='once'&&new Set(o.seq).size>1)return[];
   let s=[...o.seq];const moved=new Set(s).size>1,ret=moved&&s[s.length-1]===T.base;const core=ret?s.slice(0,-1):s;const h=core[core.length-1],seen=new Set(s);
   const c=this.all(Q.target,{base:h,maxroad:T.maxroad}).filter(r=>!seen.has(r.id)).slice(0,3);
   return c.map(r=>{const tl=back||!this.C[r.id].airport?[T.base]:[];const add=tl.length&&!ret?3:2;const q=[...core,...Array(add-(tl.length&&!ret?1:0)).fill(r.id),...tl];
