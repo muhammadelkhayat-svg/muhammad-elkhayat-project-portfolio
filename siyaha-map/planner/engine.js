@@ -43,7 +43,7 @@ FROM (SELECT *, ROW_NUMBER() OVER (PARTITION BY home ORDER BY score DESC) rn FRO
 JOIN city c ON c.id=s.home
 JOIN (SELECT b, mode, hr, cost, ROW_NUMBER() OVER (PARTITION BY b ORDER BY hr) k
       FROM city_city, tourist t WHERE a=:base AND (mode='بري' OR t.fly=1)) r ON r.b=c.id AND r.k=1
-WHERE s.rn<=5 AND r.hr<=9.5 GROUP BY c.id ORDER BY rank DESC`;
+WHERE s.rn<=5 AND r.hr<=:maxroad GROUP BY c.id ORDER BY rank DESC`;
 Q.next=`SELECT * FROM (
   SELECT s.id, s.type, s.dur, s.cost, s.local, s.gov, g.hr AS go, b.hr AS back, s.close,
     MAX(s.open, CASE WHEN :first=1 AND :early=1 AND g.hr>1.5 THEN 5+g.hr ELSE :t+g.hr END) AS arr,
@@ -117,17 +117,17 @@ Engine.prototype={
    const day=i+1,city=seq[i],last=i===N-1,hot=C[city].heat===2;let here=city,t=hot?6.5:8,first=1,end=T.dayend,move=null;
    if(i===0&&T.arr==='airport')t=14; if(last)end=13;
    if(city!==prev){
-    const L=this.road(prev,city,T);move={from:prev,to:city,mode:L.mode,hr:L.hr};cost+=L.cost;money.push([C[city].gov,L.cost,L.mode==='جوي'?.2:.6]);sat-=9*L.hr+45*Math.max(0,L.hr-4)+(T.age==='65+'?50:T.party==='عائلة بأطفال'?40:20);
+    const L=this.road(prev,city,T);move={from:prev,to:city,mode:L.mode,hr:L.hr};if(L.hr>T.maxroad+0.01)sat-=1e4;cost+=L.cost;money.push([C[city].gov,L.cost,L.mode==='جوي'?.2:.6]);sat-=9*L.hr+45*Math.max(0,L.hr-4)+(T.age==='65+'?50:T.party==='عائلة بأطفال'?40:20);
     let e=null;if(L.mode==='بري'&&L.hr>1.8)e=this.one('enroute',{a:prev,b:city,direct:L.hr,lam,pot:T.budget*N-cost});
     if(e){put(e,day,7+e.go,e.go,'على الطريق');move.via=e.id;t=7+e.go+e.dur+e.back}else t=7+L.hr;
     t+=.5;first=0;if(t>12&&t<15)t+=.7;
    }
    if(i===0&&city!==prev)t=Math.max(t,14);
-   let cnt=0,lunch=t>=13,road=0;const base={hotel:city,lam,maxhr:T.move==='no'?4.2:2.7,lastday:last?1:0,early:(i===0&&T.arr==='airport')?0:1};
-   while(cnt<T.maxact){
+   let cnt=0,lunch=t>=13,road=0,note='';const base={hotel:city,lam,maxhr:Math.min(T.move==='no'?4.2:2.7,T.young?1.5:T.maxroad/2),lastday:last?1:0,early:(i===0&&T.arr==='airport')?0:1};
+   while(cnt<(move&&T.nap?1:T.maxact)){
     const r=this.one('next',{...base,here,t,first,eve:0,dayend:end,pot:T.budget*N-cost});if(!r)break;
-    put(r,day,r.arr,r.go);sat-=5*r.go;t=r.arr+r.dur;here=r.id;first=0;cnt++;road=r.back;
-    if(!lunch&&t>=12.2){t+=1;lunch=true}
+    put(r,day,r.arr,r.go,note);note='';sat-=5*r.go;t=r.arr+r.dur;here=r.id;first=0;cnt++;road=r.back;
+    if(!lunch&&t>=12.2){t+=1;lunch=true;if(T.nap&&r.back<=0.8){t=Math.max(t+r.back+1.5,15.5);here=city;road=0;note='بعد راحة الظهيرة في الفندق'}}
    }
    t+=road;sat-=5*road;
    if(!last&&t<20.5&&(T.age!=='65+'||i%2===0)){
@@ -152,11 +152,16 @@ Engine.prototype={
   db.run('CREATE INDEX s1 ON scored(id)');
   if(this.use)this.use.free();this.use=db.prepare('INSERT INTO used VALUES(?,?)');
   this.C={};this.all(`SELECT c.*,CASE t.season WHEN 'w' THEN hw WHEN 'sp' THEN hsp WHEN 'su' THEN hsu ELSE hau END heat FROM city c,tourist t`).forEach(c=>this.C[c.id]=c);
-  return{...I,level,maxact:I.age==='65+'||I.party==='عائلة بأطفال'?3:4,dayend:this.all('SELECT dayend d FROM tourist')[0].d+(I.party==='عائلة بأطفال'?-1:0)};
+  const young=I.party==='عائلة بأطفال'&&I.kid<6,kids=I.party==='عائلة بأطفال';
+  const maxroad=young?4:kids||I.age==='65+'?5:9.5;
+  if(I.interests.includes('بحر وشاطئ')){const b=this.all(`SELECT s.id FROM scored s JOIN city_act ca ON ca.act=s.id AND ca.city=:base
+     WHERE s.status='ok' AND s.type='بحر وشاطئ' AND s.dur<=5 AND ca.hr<=0.5 ORDER BY ca.hr LIMIT 1`,{base:I.base});
+   if(b.length&&!I.pinned.includes(b[0].id)){db.run('INSERT INTO pinned VALUES(?)',[b[0].id]);this.beach=b[0].id}else this.beach=null}else this.beach=null;
+  return{...I,level,maxroad,young,nap:kids&&I.kid<8,maxact:I.age==='65+'||I.party==='عائلة بأطفال'?3:4,dayend:this.all('SELECT dayend d FROM tourist')[0].d+(I.party==='عائلة بأطفال'?-1:0)};
  },
  run(I){
   const T=this.setup(I),N=I.days,B=I.base,back=I.depart==='same',seqs=new Map(),add=s=>{if(s.length===N)seqs.set(s.join(),s)};
-  const targets=this.all(Q.target,{base:B}).filter(r=>r.id!==B);this.targets=targets;
+  const targets=this.all(Q.target,{base:B,maxroad:T.maxroad}).filter(r=>r.id!==B);this.targets=targets;
   const must=I.must.filter(x=>x!==B),rep=(c,n)=>Array(n).fill(c),tail=c=>back||!this.C[c].airport?[B]:[];
   if(I.move==='no'||(!must.length&&N<3))add(rep(B,N));
   else{
@@ -186,7 +191,7 @@ Engine.prototype={
  commit(o){const d=this.db;d.run('DELETE FROM plan;DELETE FROM plan_day;DELETE FROM money');o.rows.forEach((r,i)=>d.run('INSERT INTO plan VALUES(?,?,?,?,?,?,?)',[r.day,i,r.act,r.start,r.fin,r.go,r.note]));o.days.forEach(x=>d.run('INSERT INTO plan_day VALUES(?,?)',[x.day,x.city]));o.money.forEach(m=>d.run('INSERT INTO money VALUES(?,?,?)',m))},
  extend(o,T,back){
   let s=[...o.seq];const moved=new Set(s).size>1,ret=moved&&s[s.length-1]===T.base;const core=ret?s.slice(0,-1):s;const h=core[core.length-1],seen=new Set(s);
-  const c=this.all(Q.target,{base:h}).filter(r=>!seen.has(r.id)).slice(0,3);
+  const c=this.all(Q.target,{base:h,maxroad:T.maxroad}).filter(r=>!seen.has(r.id)).slice(0,3);
   return c.map(r=>{const tl=back||!this.C[r.id].airport?[T.base]:[];const add=tl.length&&!ret?3:2;const q=[...core,...Array(add-(tl.length&&!ret?1:0)).fill(r.id),...tl];
    const x=this.sim(q,o.lam,{...T,days:q.length});return{id:r.id,name:r.name,from:h,hr:r.hr,mode:r.mode,add:q.length-s.length,local:Math.round(x.local-o.local),there:Math.round(x.g[this.C[r.id].gov]||0)-Math.round(o.g[this.C[r.id].gov]||0),acts:x.rows.filter(a=>!o.rows.some(b=>b.act===a.act)).map(a=>a.act),perday:Math.round(x.cost/q.length)}});
  }
